@@ -1,0 +1,46 @@
+name: Reproduce release
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      MLFLOW_DISABLE_TELEMETRY: "true"
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "22"
+      - name: Install pinned dependencies
+        run: python -m pip install --require-hashes -r requirements.txt
+      - name: Retrain, read back MLflow artifacts and replay the rollback
+        run: |
+          python pipeline.py --out runs/ci
+          cmp runs/ci/report.json site/report.json
+          sha256sum site/report.json
+      - name: Check release policy, data splits and model selection
+        run: python -m unittest discover -s tests -v
+      - name: Cross-check Worker predictions against Python
+        run: |
+          python build_edge.py runs/service.mjs
+          node --check site/lab.js
+          node tests/check_edge.mjs runs/service.mjs
+      - name: Test serving in an unprivileged read-only container
+        run: |
+          docker build -t cooling-lab:ci .
+          box=$(docker run --rm -d --read-only --cap-drop=ALL --security-opt=no-new-privileges -p 127.0.0.1:8080:8080 cooling-lab:ci)
+          trap 'docker stop --time 1 "$box"' EXIT
+          python tests/smoke.py http://127.0.0.1:8080

@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.pyc
+runs/
+artifacts/
+*.db
+mlruns/
+.DS_Store
+*.log
+.env
+node_modules/
+.wrangler/
+.ruff_cache/
